@@ -4,7 +4,7 @@ extends Node
 ## Manages 3 Safe Houses (purchase, fast travel), 3 passive businesses,
 ## 3 Ammu-Bay restocks, and 3 Spray & Pay shops.
 
-func interact_nearby(pos: Vector3, player_vehicle: ArcadeVehicle = null) -> Dictionary:
+func interact_nearby(pos: Vector3, player_vehicle = null) -> Dictionary:
 	# 1. Safe Houses
 	for sh in MiniLeonidaLayout.get_safehouses():
 		if pos.distance_to(sh["pos"]) < 10.0:
@@ -58,7 +58,7 @@ func interact_nearby(pos: Vector3, player_vehicle: ArcadeVehicle = null) -> Dict
 
 	return {}
 
-func fast_travel_to(sh_id: String, player: Protagonist) -> bool:
+func fast_travel_to(sh_id: String, player: Node) -> bool:
 	if GameState.wanted_stars > 0:
 		GameState.toast.emit("LOSE WANTED FIRST TO FAST TRAVEL!")
 		return false

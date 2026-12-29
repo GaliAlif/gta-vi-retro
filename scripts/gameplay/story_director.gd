@@ -82,7 +82,7 @@ func resolve_m4_tunnel(waited_for_partner: bool) -> void:
 		GameState.toast.emit("FLED ALONE (-1 TRUST)")
 	active_stage = ""
 
-func teleport_m4_vault(player: Protagonist) -> void:
+func teleport_m4_vault(player: Node) -> void:
 	var lms := MiniLeonidaLayout.get_story_landmarks()
 	if not vault_teleported:
 		vault_teleported = true

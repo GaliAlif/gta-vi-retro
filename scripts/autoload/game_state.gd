@@ -404,6 +404,8 @@ func reset_save() -> void:
 	radio_4625_unlocked = false
 	max_zero_revealed = false
 	secret_jacket_unlocked = false
+	aggressive_post_game_heat = false
+	m5_dump_missed = false
 	badges = []
 	unlocked_safehouses = ["sh_motel"]
 	active_safehouse = "sh_motel"

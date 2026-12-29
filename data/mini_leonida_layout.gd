@@ -32,6 +32,33 @@ const BIOME_NAMES := {
 	Biome.OCEAN: "OPEN OCEAN",
 }
 
+const VEHICLE_SPECS := {
+	"veh_coupe": {"domain": "land", "max_speed": 34.0, "accel": 28.0, "turn": 2.9, "grip_n": 8.5, "grip_d": 2.1, "hp": 140.0, "name": "COUPE"},
+	"veh_sedan": {"domain": "land", "max_speed": 28.0, "accel": 22.0, "turn": 2.5, "grip_n": 9.2, "grip_d": 2.6, "hp": 170.0, "name": "SEDAN"},
+	"veh_police": {"domain": "land", "max_speed": 32.0, "accel": 26.0, "turn": 2.8, "grip_n": 9.5, "grip_d": 2.6, "hp": 190.0, "name": "VCPD CRUISER"},
+	"veh_suv": {"domain": "land", "max_speed": 26.0, "accel": 20.0, "turn": 2.1, "grip_n": 8.8, "grip_d": 3.0, "hp": 290.0, "name": "TACTICAL SUV"},
+	"veh_swat_van": {"domain": "land", "max_speed": 24.0, "accel": 17.0, "turn": 1.8, "grip_n": 9.5, "grip_d": 3.5, "hp": 420.0, "name": "SWAT VAN"},
+	"veh_cash_van": {"domain": "land", "max_speed": 25.0, "accel": 16.0, "turn": 1.9, "grip_n": 9.0, "grip_d": 3.0, "hp": 320.0, "name": "CASH VAN"},
+	"veh_offroad": {"domain": "land", "max_speed": 29.0, "accel": 24.0, "turn": 2.6, "grip_n": 8.2, "grip_d": 2.4, "hp": 240.0, "name": "BAYOU 4X4"},
+	"veh_sport_moto": {"domain": "land", "max_speed": 38.0, "accel": 34.0, "turn": 3.4, "grip_n": 10.2, "grip_d": 2.8, "hp": 90.0, "name": "STREET MOTO"},
+	"veh_moto_cop": {"domain": "land", "max_speed": 36.0, "accel": 32.0, "turn": 3.2, "grip_n": 10.0, "grip_d": 2.8, "hp": 110.0, "name": "MOTO COP"},
+	"veh_speedboat": {"domain": "water", "max_speed": 33.0, "accel": 22.0, "turn": 2.4, "grip_n": 5.2, "grip_d": 1.8, "hp": 180.0, "name": "SPEEDBOAT"},
+	"veh_airboat": {"domain": "water", "max_speed": 28.0, "accel": 20.0, "turn": 3.1, "grip_n": 4.2, "grip_d": 1.4, "hp": 160.0, "name": "AIRBOAT"},
+	"veh_seaplane": {"domain": "air", "max_speed": 48.0, "accel": 24.0, "turn": 1.7, "grip_n": 4.0, "grip_d": 2.0, "hp": 220.0, "name": "SEAPLANE"},
+	"veh_heli": {"domain": "air", "max_speed": 38.0, "accel": 26.0, "turn": 2.5, "grip_n": 6.5, "grip_d": 4.5, "hp": 260.0, "name": "HELICOPTER"},
+}
+
+static func biome_color(b: int) -> Color:
+	match b:
+		Biome.VICE_BEACH: return Color(0.92, 0.62, 0.68, 0.85)
+		Biome.DOWNTOWN: return Color(0.22, 0.26, 0.42, 0.90)
+		Biome.LITTLE_HAVANA: return Color(0.76, 0.44, 0.28, 0.88)
+		Biome.PORT_AIRSTRIP: return Color(0.38, 0.38, 0.40, 0.90)
+		Biome.EVERGLADES: return Color(0.18, 0.36, 0.22, 0.92)
+		Biome.VICE_KEYS: return Color(0.26, 0.72, 0.64, 0.88)
+		Biome.PRISON_ISLAND: return Color(0.42, 0.44, 0.48, 0.92)
+		_: return Color(0.08, 0.44, 0.60, 0.92)
+
 const CHUNK_BIOMES := [
 	# Row 0 (North)
 	[Biome.DOWNTOWN, Biome.DOWNTOWN, Biome.OCEAN, Biome.VICE_BEACH, Biome.PRISON_ISLAND],
