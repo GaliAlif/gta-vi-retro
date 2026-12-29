@@ -74,8 +74,11 @@ func _process(delta: float) -> void:
 		if _blip_cd <= 0.0:
 			_blip_cd = 0.075
 			var pk := str(line.get("portrait", "lucia"))
-			var pitch := 1.45 if pk == "lucia" else (0.78 if pk in ["vance", "chief_red"] else (1.1 if pk == "uncle_bob" else 1.18))
-			RadioAudio.play_sfx("sfx_ui_click", -16.0, pitch + randf_range(-0.08, 0.08))
+			if pk == "max_zero":
+				RadioAudio.play_sfx("sfx_static_glitch" if randf() < 0.25 else "sfx_ui_click", -18.0, randf_range(0.62, 1.72))
+			else:
+				var pitch := 1.45 if pk == "lucia" else (0.78 if pk in ["vance", "chief_red"] else (1.05 if pk == "uncle_bob" else (1.32 if pk == "crypto_razz" else 1.18)))
+				RadioAudio.play_sfx("sfx_ui_click", -16.0, pitch + randf_range(-0.08, 0.08))
 	_panel.queue_redraw()
 
 func _unhandled_input(event: InputEvent) -> void:

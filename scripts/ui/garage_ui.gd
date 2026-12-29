@@ -5,6 +5,7 @@ extends PanelContainer
 
 signal outfit_changed
 signal vehicle_customized(paint: Color)
+signal upgrade_applied(stat: String)
 
 var _status: Label
 var _font: Font
@@ -53,6 +54,7 @@ func _ready() -> void:
 		ub.pressed.connect(func():
 			if GameState.upgrade_garage_vehicle(GameState.active_safehouse, 0, stat):
 				GameState.toast.emit("%s UPGRADED!" % stat.to_upper())
+				upgrade_applied.emit(stat)
 			else:
 				GameState.toast.emit("MAX TIER OR NO CASH")
 			refresh()

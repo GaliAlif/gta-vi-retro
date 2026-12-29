@@ -9,6 +9,7 @@ const LAND_PERIMETER_RADIUS := 48.0
 const SEA_AIR_PERIMETER_RADIUS := 64.0
 
 var active_units: Array[Node3D] = []
+var latest_unit_positions: Array[Vector3] = []
 var active_roadblocks: Array[Dictionary] = []
 var active_heli_pos: Vector3 = Vector3.ZERO
 var heli_active: bool = false
@@ -55,6 +56,9 @@ func can_use_spray_and_pay(shop_pos: Vector3) -> Dictionary:
 	for u in active_units:
 		if is_instance_valid(u) and u.global_position.distance_to(shop_pos) < 15.0:
 			return {"ok": false, "cost": 0, "reason": "COPS TOO CLOSE"}
+	for up in latest_unit_positions:
+		if up.distance_to(shop_pos) < 15.0:
+			return {"ok": false, "cost": 0, "reason": "COPS TOO CLOSE"}
 	var cost := GameState.get_spray_cost()
 	return {"ok": true, "cost": cost, "reason": "CLEAR WANTED"}
 
@@ -85,6 +89,9 @@ func get_perimeter_radius(domain: String) -> float:
 	return SEA_AIR_PERIMETER_RADIUS if domain in ["water", "air"] else LAND_PERIMETER_RADIUS
 
 func update_wanted_logic(delta: float, player_pos: Vector3, domain: String, unit_positions: Array, unit_forwards: Array) -> void:
+	latest_unit_positions.clear()
+	for up in unit_positions:
+		latest_unit_positions.append(up)
 	search_perimeter_radius = get_perimeter_radius(domain)
 	if GameState.wanted_stars <= 0:
 		heli_active = false
@@ -115,9 +122,9 @@ func update_wanted_logic(delta: float, player_pos: Vector3, domain: String, unit
 		if flat_d <= (eff_range * 0.68):
 			spotted = true
 		heli_fire_cooldown -= delta
-		if heli_fire_cooldown <= 0.0 and GameState.wanted_stars == 5 and spotted:
+		if heli_fire_cooldown <= 0.0 and GameState.wanted_stars >= 4 and spotted:
 			heli_telegraph_pos = player_pos
-			heli_fire_cooldown = 3.2
+			heli_fire_cooldown = 3.0 if GameState.wanted_stars == 5 else 4.2
 			GameState.world_event.emit("heli_telegraph", {"pos": heli_telegraph_pos})
 	else:
 		heli_active = false

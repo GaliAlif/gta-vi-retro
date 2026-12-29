@@ -39,7 +39,11 @@ func interact_nearby(pos: Vector3, player_vehicle = null) -> Dictionary:
 			if DispatchManager.apply_spray_and_pay(sp["pos"]):
 				if player_vehicle != null:
 					var nc: Color = GameState.PAINT_SWATCHES[randi() % GameState.PAINT_SWATCHES.size()]
-					player_vehicle.repair_and_repaint(nc)
+					if player_vehicle is Dictionary:
+						player_vehicle["tint"] = nc
+						player_vehicle["hp"] = float(player_vehicle.get("max_hp", 100.0))
+					elif player_vehicle.has_method("repair_and_repaint"):
+						player_vehicle.repair_and_repaint(nc)
 				GameState.toast.emit("SPRAY & PAY: CLEAN!")
 				return {"kind": "spray", "id": sp["id"]}
 			return {"kind": "spray_blocked", "id": sp["id"]}

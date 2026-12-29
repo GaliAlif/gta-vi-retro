@@ -151,9 +151,15 @@ func draw_ground_layer(canvas: CanvasItem, cam_px: Vector2, view_half_px: Vector
 		else:
 			canvas.draw_rect(room, Color(0.28, 0.30, 0.34), true)
 		canvas.draw_rect(room, Color(0.0, 0.96, 1.0), false, 3.0)
-		# M4 vault cash stack & glowing exit manhole
+		# M4 vault cash pallet & glowing exit manhole
+		var pallet := Rect2(vc + Vector2(-26, -72), Vector2(52, 28))
+		canvas.draw_rect(pallet, Color(0.46, 0.30, 0.16), true)
+		canvas.draw_rect(pallet, Color(0.18, 0.10, 0.05), false, 2.0)
 		if _prop_tex.has("cash_bag"):
-			canvas.draw_texture(_prop_tex["cash_bag"], vc + Vector2(-8, -56))
+			for ox in [-22.0, -6.0, 10.0]:
+				canvas.draw_texture(_prop_tex["cash_bag"], vc + Vector2(ox, -68))
+		if _font != null:
+			canvas.draw_string(_font, vc + Vector2(-28, -76), "CASH PALLET", HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color(0.38, 1.0, 0.56))
 		canvas.draw_circle(vc + Vector2(0, 80), 14.0, Color(0.0, 0.96, 1.0, 0.35))
 		canvas.draw_arc(vc + Vector2(0, 80), 12.0, 0, TAU, 16, Color(0.0, 0.96, 1.0), 2.0)
 		if _font != null:
@@ -231,8 +237,11 @@ func draw_ground_layer(canvas: CanvasItem, cam_px: Vector2, view_half_px: Vector
 				# Special biome markings
 				if cc == Vector2i(0, 3) and _tex.has("ground_runway"):
 					canvas.draw_texture_rect(_tex["ground_runway"], Rect2(crect.position.x + 18 * PPM, crect.position.y + 100 * PPM, 220 * PPM, 28 * PPM), false)
+				if cc == Vector2i(3, 0):
+					_draw_parking_bays(canvas, crect.position + Vector2(76, 86) * PPM, 4)
 				if cc == Vector2i(3, 2) and _tex.has("floor_diner"):
 					canvas.draw_texture_rect(_tex["floor_diner"], Rect2(crect.position + Vector2(107, 107) * PPM, Vector2(22, 22) * PPM), true)
+					_draw_parking_bays(canvas, crect.position + Vector2(90, 134) * PPM, 4)
 				if cc == Vector2i(1, 0) and _tex.has("floor_gallery_marble"):
 					canvas.draw_texture_rect(_tex["floor_gallery_marble"], Rect2(crect.position + Vector2(146, 146) * PPM, Vector2(28, 28) * PPM), true)
 				if biome == MiniLeonidaLayout.Biome.VICE_BEACH:
@@ -303,6 +312,14 @@ func draw_ground_layer(canvas: CanvasItem, cam_px: Vector2, view_half_px: Vector
 			if _prop_tex.has("cone"):
 				for ox in [-30.0, -10.0, 10.0, 30.0]:
 					canvas.draw_texture(_prop_tex["cone"], rp + Vector2(ox - 5, 8))
+
+func _draw_parking_bays(canvas: CanvasItem, origin_px: Vector2, bays: int) -> void:
+	var lot := Rect2(origin_px, Vector2(bays * 28.0, 40.0))
+	canvas.draw_rect(lot, Color(0.18, 0.19, 0.23), true)
+	canvas.draw_rect(lot, Color(0.88, 0.90, 0.94), false, 1.5)
+	for i in range(1, bays):
+		var lx := origin_px.x + i * 28.0
+		canvas.draw_line(Vector2(lx, origin_px.y + 2.0), Vector2(lx, origin_px.y + 38.0), Color(0.95, 0.88, 0.35), 1.5)
 
 func _draw_hub_ring(canvas: CanvasItem, wp: Vector3, col: Color, glyph: String) -> void:
 	var p := Vector2(wp.x, wp.z) * PPM
@@ -389,16 +406,23 @@ func draw_buildings_and_props(canvas: CanvasItem, cam_px: Vector2, neon_factor: 
 				canvas.draw_rect(Rect2(sp - Vector2(tw * 0.5, 7), Vector2(tw, 13)), sg["col"], false, 1.0)
 				canvas.draw_string(_font, sp + Vector2(-tw * 0.5 + 4, 3), sg["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, 8, sg["col"])
 
-	# Night streetlights along active intersections
+	# Night streetlights (poles + warm gold / neon cyan halos) along arterial roads
 	if neon_factor > 0.35:
 		for row in range(MiniLeonidaLayout.GRID_CHUNKS):
 			for col in range(MiniLeonidaLayout.GRID_CHUNKS):
 				var cc := Vector2i(col, row)
 				if MiniLeonidaLayout.is_water_chunk(cc) or MiniLeonidaLayout.is_swamp_chunk(cc):
 					continue
+				var biome := MiniLeonidaLayout.get_biome(cc)
 				var mid := Vector2(col * 256.0 + 128.0, row * 256.0 + 128.0) * PPM
-				for off in [Vector2(-68, -68), Vector2(68, -68), Vector2(-68, 68), Vector2(68, 68)]:
+				var idx := 0
+				for off in [Vector2(-68, -68), Vector2(68, -68), Vector2(-68, 68), Vector2(68, 68), Vector2(-68, -420), Vector2(68, 420), Vector2(-420, -68), Vector2(420, 68)]:
 					var lp: Vector2 = mid + off
+					idx += 1
 					if cull.has_point(lp):
-						canvas.draw_circle(lp, 34.0, Color(1.0, 0.88, 0.45, 0.12 * neon_factor))
-						canvas.draw_circle(lp, 3.0, Color(1.0, 0.96, 0.72))
+						var use_cyan := biome in [MiniLeonidaLayout.Biome.VICE_BEACH, MiniLeonidaLayout.Biome.DOWNTOWN] and (idx % 2 == 0)
+						var halo := Color(0.0, 0.92, 1.0, 0.13 * neon_factor) if use_cyan else Color(1.0, 0.88, 0.45, 0.13 * neon_factor)
+						var bulb := Color(0.55, 1.0, 1.0) if use_cyan else Color(1.0, 0.96, 0.72)
+						canvas.draw_line(lp + Vector2(0, 8), lp, Color(0.28, 0.30, 0.36), 2.0)
+						canvas.draw_circle(lp, 34.0, halo)
+						canvas.draw_circle(lp, 3.0, bulb)

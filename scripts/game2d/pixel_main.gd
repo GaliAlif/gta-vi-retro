@@ -39,6 +39,10 @@ var peds: Array[Dictionary] = []
 var cops: Array[Dictionary] = []
 var fake_cops: Array[Dictionary] = []
 var mission_clerk: Dictionary = {} # {pos: Vector2, active: bool}
+var mission_guard: Dictionary = {} # {pos: Vector2, hp: float, fire_cd: float}
+var _garage_paint: Color = Color.WHITE
+var _heli_telegraph_pos := Vector2.ZERO
+var _heli_telegraph_t: float = 0.0
 var boss_active: bool = false
 var boss_pos_m := Vector2.ZERO
 var boss_hp: float = 420.0
@@ -154,9 +158,12 @@ func _setup_modals() -> void:
 func _wire_signals() -> void:
 	heist.state_changed.connect(func(st, mid):
 		if st == HeistController.State.APPROACH:
-			mission_clerk = {"pos": Vector2(heist.target_pos.x, heist.target_pos.z), "active": true}
+			var tp := Vector2(heist.target_pos.x, heist.target_pos.z)
+			mission_clerk = {"pos": tp, "active": true}
+			mission_guard = {"pos": tp + Vector2(3.5, -2.0), "hp": 60.0, "fire_cd": 1.3}
 		elif st == HeistController.State.COMPLETED:
 			mission_clerk = {}
+			mission_guard = {}
 			if not heist.is_store_holdup:
 				story.complete_mission(mid)
 				var m := StoryData.get_mission(mid)
@@ -195,13 +202,26 @@ func _wire_signals() -> void:
 				break
 	)
 	garage_ui.vehicle_customized.connect(func(col: Color):
-		if player_vehicle != null:
-			player_vehicle["tint"] = col
-			_apply_garage_upgrades(player_vehicle)
+		_garage_paint = col
+		var tv = _get_garage_target_vehicle()
+		if tv != null:
+			tv["tint"] = col
+			_apply_garage_upgrades(tv)
 			_show_banner("PAINT APPLIED!", col)
+	)
+	garage_ui.upgrade_applied.connect(func(_stat: String):
+		var tv = _get_garage_target_vehicle()
+		if tv != null:
+			_apply_garage_upgrades(tv)
 	)
 	garage_ui.outfit_changed.connect(func():
 		_show_banner("OUTFIT UPDATED!", Color(1.0, 0.42, 0.72))
+	)
+	GameState.world_event.connect(func(ev_name: String, payload: Dictionary):
+		if ev_name == "heli_telegraph" and payload.has("pos"):
+			var hp3: Vector3 = payload["pos"]
+			_heli_telegraph_pos = Vector2(hp3.x, hp3.z)
+			_heli_telegraph_t = 0.90
 	)
 	ending_ui.ending_chosen.connect(func(ch):
 		var eid := story.choose_epilogue(ch)
@@ -213,6 +233,30 @@ func _wire_signals() -> void:
 		])
 	)
 	ending_ui.resume_pressed.connect(func(): GameState.is_paused = false)
+
+func _get_garage_target_vehicle():
+	if player_vehicle != null:
+		return player_vehicle
+	var best = null
+	var best_d := 18.0
+	for v in vehicles:
+		if not v["exploded"] and not v["ai"]:
+			var d := player_pos_m.distance_to(v["pos"])
+			if d < best_d:
+				best_d = d
+				best = v
+	return best
+
+func _is_near_garage_access() -> bool:
+	if player_vehicle != null:
+		return true
+	for sh in MiniLeonidaLayout.get_safehouses():
+		if player_pos_m.distance_to(Vector2(sh["pos"].x, sh["pos"].z)) < 28.0:
+			return true
+	for v in vehicles:
+		if not v["exploded"] and player_pos_m.distance_to(v["pos"]) < 12.0:
+			return true
+	return false
 
 func _apply_garage_upgrades(v: Dictionary) -> void:
 	var sp: Dictionary = MiniLeonidaLayout.VEHICLE_SPECS.get(v["model"], MiniLeonidaLayout.VEHICLE_SPECS["veh_coupe"])
@@ -271,12 +315,21 @@ func _pick_road_lane_near(center_m: Vector2) -> Dictionary:
 				valid_chunks.append(cc)
 	var chosen: Vector2i = valid_chunks[randi() % valid_chunks.size()] if not valid_chunks.is_empty() else Vector2i(3, 1)
 	var mid := Vector2(chosen.x * 256.0 + 128.0, chosen.y * 256.0 + 128.0)
-	var horiz := randf() < 0.5
-	if horiz:
-		var sign_dir := 1.0 if randf() < 0.5 else -1.0
-		return {"pos": Vector2(mid.x + randf_range(-95, 95), mid.y + 3.5 * sign_dir), "angle": 0.0 if sign_dir > 0 else PI}
-	var sign_v := 1.0 if randf() < 0.5 else -1.0
-	return {"pos": Vector2(mid.x - 3.5 * sign_v, mid.y + randf_range(-95, 95)), "angle": PI * 0.5 if sign_v > 0 else -PI * 0.5}
+	for _attempt in range(8):
+		var horiz := randf() < 0.5
+		var cand: Vector2
+		var ang: float
+		if horiz:
+			var sign_dir := 1.0 if randf() < 0.5 else -1.0
+			cand = Vector2(mid.x + randf_range(-95, 95), mid.y + 3.5 * sign_dir)
+			ang = 0.0 if sign_dir > 0 else PI
+		else:
+			var sign_v := 1.0 if randf() < 0.5 else -1.0
+			cand = Vector2(mid.x - 3.5 * sign_v, mid.y + randf_range(-95, 95))
+			ang = PI * 0.5 if sign_v > 0 else -PI * 0.5
+		if world.resolve_circle_building_collision(cand, 3.0).distance_to(cand) < 0.1:
+			return {"pos": cand, "angle": ang}
+	return {"pos": Vector2(mid.x + 12.0, mid.y + 3.5), "angle": 0.0}
 
 func _add_vehicle(model_id: String, pos_m: Vector2, ang: float, is_ai: bool) -> Dictionary:
 	var sp: Dictionary = MiniLeonidaLayout.VEHICLE_SPECS.get(model_id, MiniLeonidaLayout.VEHICLE_SPECS["veh_coupe"])
@@ -295,6 +348,7 @@ func _add_vehicle(model_id: String, pos_m: Vector2, ang: float, is_ai: bool) -> 
 		"max_hp": float(sp["hp"]),
 		"exploded": false,
 		"ai": is_ai,
+		"turn_cd": 0.0,
 		"alt": 0.0,
 		"tint": Color.WHITE,
 	}
@@ -323,24 +377,26 @@ func _play_mission_intro_cutscene(mid: String) -> void:
 			])
 		"M2":
 			dialog.play_lines([
-				{"speaker": "JASON", "portrait": "jason", "text": "Pawn & Gas has a 15-second panic button. If it trips, every unit in Vice Beach rolls.", "color": Color(0.0, 0.94, 1.0)},
-				{"speaker": "LUCIA", "portrait": "lucia", "text": "Then we move faster. That ticket says CHIEF RED—somebody big pawned shipwreck gold.", "color": Color(1.0, 0.34, 0.72)},
+				{"speaker": "JASON", "portrait": "jason", "text": "Pawn & Gas has a 15-second panic button. We shouldn't push our luck twice in one week, Lucia.", "color": Color(0.0, 0.94, 1.0)},
+				{"speaker": "LUCIA", "portrait": "lucia", "text": "Rent doesn't pay itself. That locker ticket says CHIEF RED—shipwreck gold beats folding motel sheets.", "color": Color(1.0, 0.34, 0.72)},
+				{"speaker": "MAX ZERO [4625]", "portrait": "max_zero", "text": "CLOCK TICKING... Grab the ticket before Vice Beach lights up.", "color": Color(0.55, 1.0, 0.68)},
 			])
 		"M3":
 			dialog.play_lines([
 				{"speaker": "MAX ZERO [4625]", "portrait": "max_zero", "text": "VCPD wash-van rolls across Biscayne Bridge. Drop a red flare [F] for a clean 0-star switch.", "color": Color(0.0, 0.96, 1.0)},
+				{"speaker": "LUCIA", "portrait": "lucia", "text": "Zero bullets, full cash van. Sounds like the cleanest heist we've ever run.", "color": Color(1.0, 0.34, 0.72)},
 				{"speaker": "JASON", "portrait": "jason", "text": "Or shoot the escort bikes if you feel like waking Downtown.", "color": Color(0.0, 0.94, 1.0)},
 			])
 		"M4":
 			dialog.play_lines([
-				{"speaker": "UNCLE BOB", "portrait": "uncle_bob", "text": "Hear that? Crypto & Razz are tripping over cables above VCPD HQ! Dive into the vault!", "color": Color(0.35, 1.0, 0.62)},
+				{"speaker": "UNCLE BOB", "portrait": "uncle_bob", "text": "Hear that? Crypto & Razz are tripping over cables above VCPD HQ! Dive into the tunnel!", "color": Color(0.35, 1.0, 0.62)},
 				{"speaker": "CRYPTO & RAZZ", "portrait": "crypto_razz", "text": "Wait—was the WiFi password '4625'?! Babe, record this for our comeback stream!", "color": Color(1.0, 0.34, 0.92)},
-				{"speaker": "JASON", "portrait": "jason", "text": "Hold the tunnel gate 8 seconds so we leave together!", "color": Color(0.0, 0.94, 1.0)},
+				{"speaker": "JASON", "portrait": "jason", "text": "Hold the tunnel gate 8 seconds like Billie Frechette—don't leave me sealed in the dark!", "color": Color(0.0, 0.94, 1.0)},
 			])
 		"M5":
 			dialog.play_lines([
-				{"speaker": "LUCIA", "portrait": "lucia", "text": "Keys Mansion laser grid blinks every 2.2 seconds. Touch it and 3-stars light up.", "color": Color(1.0, 0.34, 0.72)},
-				{"speaker": "JASON", "portrait": "jason", "text": "And dump the salami wrapper in the Everglades within 60 seconds!", "color": Color(0.0, 0.94, 1.0)},
+				{"speaker": "LUCIA", "portrait": "lucia", "text": "Keys Mansion laser grid blinks every 2.2 seconds. Those diamonds are tagged OPERATION CONCH.", "color": Color(1.0, 0.34, 0.72)},
+				{"speaker": "JASON", "portrait": "jason", "text": "Touch a beam and 3-stars roll in. And dump that salami wrapper in the Everglades within 60 seconds!", "color": Color(0.0, 0.94, 1.0)},
 			])
 		"M6":
 			dialog.play_lines([
@@ -352,23 +408,49 @@ func _play_mission_outro_cutscene(mid: String) -> void:
 	var m := StoryData.get_mission(mid)
 	if m.is_empty():
 		return
-	if mid == "M1":
-		dialog.play_lines([
-			{"speaker": "JANE VESPER [NOTE]", "portrait": "jane_vesper", "text": "Torn cipher slip inside the suitcase: 'IT IS DONE — 4625'. Radio channel unlocked.", "color": Color(0.92, 0.82, 0.58)},
-			{"speaker": "MAX ZERO [4625]", "portrait": "max_zero", "text": m["outro"], "color": Color(0.0, 0.96, 1.0)},
-		])
-	elif mid == "M6":
-		dialog.play_lines([
-			{"speaker": "CAPT. VANCE", "portrait": "vance", "text": "Impossible! Taking me down won't save you from The Enterprise!", "color": Color(1.0, 0.82, 0.25)},
-			{"speaker": "MAX ZERO [4625]", "portrait": "max_zero", "text": "Static cracks the visor... crimson suit collar... pink shades...", "color": Color(0.0, 0.96, 1.0)},
-			{"speaker": "CHIEF 'RED' NAVARRO", "portrait": "chief_red", "text": "Red always beats blue, kids. Broadcast the ledger or sell Frame #13!", "color": Color(1.0, 0.22, 0.30)},
-		], func():
-			ending_ui.show_card("M6 — FINAL CHOICE", "Choose Mini-Leonida's fate:", Color(0.06, 0.03, 0.12, 0.88), true)
-		)
-	else:
-		dialog.play_lines([
-			{"speaker": "MAX ZERO [4625]", "portrait": "max_zero", "text": m["outro"], "color": Color(0.0, 0.96, 1.0)},
-		])
+	var lines: Array = []
+	match mid:
+		"M1":
+			lines = [
+				{"speaker": "JANE VESPER [NOTE]", "portrait": "jane_vesper", "text": "Torn cipher slip inside the suitcase: 'IT IS DONE — 4625'. Radio channel unlocked.", "color": Color(0.92, 0.82, 0.58)},
+				{"speaker": "MAX ZERO [4625]", "portrait": "max_zero", "text": m["outro"], "color": Color(0.0, 0.96, 1.0)},
+			]
+		"M2":
+			lines = [
+				{"speaker": "LUCIA", "portrait": "lucia", "text": "Look at Neon Club's billboard—'WHO'S WATCHING 4625?' Whoever Max Zero is, they saw us.", "color": Color(1.0, 0.34, 0.72)},
+				{"speaker": "JASON", "portrait": "jason", "text": "Shipwreck gold tied to Chief Red... we're way past motel rent now.", "color": Color(0.0, 0.94, 1.0)},
+				{"speaker": "MAX ZERO [4625]", "portrait": "max_zero", "text": m["outro"], "color": Color(0.0, 0.96, 1.0)},
+			]
+		"M3":
+			lines = [
+				{"speaker": "JASON", "portrait": "jason", "text": "Only a former city insider knew that exact Biscayne Bridge schedule.", "color": Color(0.0, 0.94, 1.0)},
+				{"speaker": "MAX ZERO [4625]", "portrait": "max_zero", "text": m["outro"], "color": Color(0.0, 0.96, 1.0)},
+			]
+		"M4":
+			lines = [
+				{"speaker": "UNCLE BOB", "portrait": "uncle_bob", "text": "Vance's black ledger proves he framed Chief Red years ago!", "color": Color(0.35, 1.0, 0.62)},
+				{"speaker": "MAX ZERO [4625]", "portrait": "max_zero", "text": "Heh... Red always beats blue. Meet me on the frequency before Keys Mansion.", "color": Color(0.0, 0.96, 1.0)},
+			]
+		"M5":
+			lines = [
+				{"speaker": "LUCIA", "portrait": "lucia", "text": "Operation Conch—Vance kept Chief Red's evidence case locked in his own mansion.", "color": Color(1.0, 0.34, 0.72)},
+				{"speaker": "MAX ZERO [4625]", "portrait": "max_zero", "text": m["outro"], "color": Color(0.0, 0.96, 1.0)},
+			]
+		"M6":
+			dialog.play_lines([
+				{"speaker": "CAPT. VANCE", "portrait": "vance", "text": "Impossible! Taking me down won't save you from The Enterprise!", "color": Color(1.0, 0.82, 0.25)},
+				{"speaker": "MAX ZERO [4625]", "portrait": "max_zero", "text": "Static cracks the visor... crimson suit collar... pink shades...", "color": Color(0.0, 0.96, 1.0)},
+				{"speaker": "CHIEF 'RED' NAVARRO", "portrait": "chief_red", "text": "Red always beats blue, kids. Broadcast the ledger or sell Frame #13!", "color": Color(1.0, 0.22, 0.30)},
+			], func():
+				ending_ui.show_card("M6 — FINAL CHOICE", "Choose Mini-Leonida's fate:", Color(0.06, 0.03, 0.12, 0.88), true)
+			)
+			return
+	if m.has("quiet_beat") and StoryData.QUIET_BEATS.has(m["quiet_beat"]):
+		var qb: Dictionary = StoryData.QUIET_BEATS[m["quiet_beat"]]
+		lines.append({"speaker": qb["title"], "portrait": "lucia", "text": qb["text"], "color": Color(1.0, 0.62, 0.85)})
+		lines.append({"speaker": "JASON", "portrait": "jason", "text": "Trust tier: %s (%d/10). Whatever comes next on 4625, we face it together." % [StoryData.get_trust_tier(GameState.duo_trust), GameState.duo_trust], "color": Color(0.0, 0.94, 1.0)})
+	if not lines.is_empty():
+		dialog.play_lines(lines)
 
 func _show_banner(msg: String, col: Color = Color(1.0, 0.92, 0.30)) -> void:
 	banner_text = msg
@@ -401,9 +483,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		if journal_ui.visible:
 			journal_ui.refresh()
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_G:
-		garage_ui.visible = not garage_ui.visible
 		if garage_ui.visible:
+			garage_ui.visible = false
+		elif _is_near_garage_access():
+			garage_ui.visible = true
 			garage_ui.refresh()
+		else:
+			_show_banner("NEAR SAFE HOUSE OR CAR FOR [G]", Color(1.0, 0.55, 0.25))
 	elif event.is_action_pressed("radio_cycle"):
 		_show_banner("RADIO: %s" % RadioAudio.cycle_radio(), Color(0.0, 0.96, 1.0))
 	elif event.is_action_pressed("debug_time"):
@@ -421,7 +507,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("frenzy_flare"):
 		if story.active_stage == "m3_ruse":
 			story.resolve_m3_approach(true)
-			RadioAudio.play_sfx("sfx_flare")
+			heist.stars_on_loot = 0
 			_show_banner("RED FLARE! 0* RUSE", Color(1.0, 0.55, 0.25))
 		elif frenzy_timer <= 0.0:
 			frenzy_timer = 30.0
@@ -462,6 +548,10 @@ func _handle_interact() -> void:
 	if best_v != null:
 		player_vehicle = best_v
 		ai_getaway_driving = false
+		if not best_v["ai"]:
+			_apply_garage_upgrades(best_v)
+			if _garage_paint != Color.WHITE:
+				best_v["tint"] = _garage_paint
 		best_v["ai"] = false
 		_show_banner("JACKED: %s" % best_v["name"], Color(0.0, 0.96, 1.0))
 		return
@@ -483,11 +573,13 @@ func _handle_interact() -> void:
 			_show_banner("EVIDENCE DUMPED +$2,000", Color(0.35, 1.0, 0.56))
 			return
 
-	var eco := economy.interact_nearby(Vector3(player_pos_m.x, 0, player_pos_m.y))
+	var eco := economy.interact_nearby(Vector3(player_pos_m.x, 0, player_pos_m.y), player_vehicle)
 	if not eco.is_empty():
 		if eco["kind"] == "safehouse_open":
 			garage_ui.visible = true
 			garage_ui.refresh()
+		elif eco["kind"] == "spray":
+			cops.clear()
 		_show_banner(str(eco["kind"]).to_upper(), Color(0.35, 1.0, 0.56))
 		return
 
@@ -543,7 +635,8 @@ func _handle_interact() -> void:
 	if player_pos_m.distance_to(Vector2(gs3.x, gs3.z)) < 44.0:
 		if story.check_smb_ghost_ship(day_night.is_neon_night()):
 			dialog.play_lines([
-				{"speaker": "UNCLE BOB", "portrait": "uncle_bob", "text": "SS Meda Star was a smuggler decoy beacon on 4625! +$7,500 wired!", "color": Color(0.35, 1.0, 0.62)},
+				{"speaker": "UNCLE BOB", "portrait": "uncle_bob", "text": "SS Meda Star's SOS on 4625 was a smuggler decoy beacon all along!", "color": Color(0.35, 1.0, 0.62)},
+				{"speaker": "JASON", "portrait": "jason", "text": "No ghosts out here—just $7,500 in smugglers' crypto and a badge.", "color": Color(0.0, 0.94, 1.0)},
 			])
 
 func _fire_weapon() -> void:
@@ -578,6 +671,24 @@ func _fire_weapon() -> void:
 				fx.add_blood(p["pos"] * PPM)
 				if p["hp"] <= 0.0:
 					_register_kill(p["pos"], 50, "KO!")
+		if not mission_guard.is_empty() and float(mission_guard["hp"]) > 0.0 and _seg_circle_hit(player_pos_m, end_m, mission_guard["pos"], 1.5):
+			mission_guard["hp"] = float(mission_guard["hp"]) - dmg
+			hit_any = true
+			fx.add_blood((mission_guard["pos"] as Vector2) * PPM)
+			if float(mission_guard["hp"]) <= 0.0:
+				_register_kill(mission_guard["pos"], 120, "GUARD DOWN!")
+				mission_guard = {}
+		for gp in FactionManager.patrols:
+			var gpos := Vector2(gp["pos"].x, gp["pos"].z)
+			if float(gp["hp"]) > 0.0 and _seg_circle_hit(player_pos_m, end_m, gpos, 1.6):
+				gp["hp"] = float(gp["hp"]) - dmg
+				hit_any = true
+				fx.add_blood(gpos * PPM)
+				FactionManager.provoke_nearby(gp["pos"], 55.0)
+				if float(gp["hp"]) <= 0.0:
+					_register_kill(gpos, 100, "RIVAL KO!")
+					gp["hp"] = 100.0
+					gp["pos"] = MiniLeonidaLayout.chunk_center(gp["chunk"]) + Vector3(randf_range(-65, 65), 0.1, randf_range(-65, 65))
 		for fc in fake_cops:
 			if fc["hp"] > 0.0 and _seg_circle_hit(player_pos_m, end_m, fc["pos"], 1.8):
 				fc["hp"] -= dmg
@@ -674,6 +785,11 @@ func _take_player_damage(amount: float) -> void:
 		ai_getaway_driving = false
 		player_pos_m = Vector2(res["respawn"].x, res["respawn"].z)
 		cops.clear()
+		fake_cops.clear()
+		mission_clerk = {}
+		mission_guard = {}
+		_heli_telegraph_t = 0.0
+		heist.reset_to_available()
 		_show_banner("WASTED! -$%d" % res["penalty"], Color(1.0, 0.22, 0.28))
 		RadioAudio.play_sfx("sfx_fail_sting")
 
@@ -782,12 +898,23 @@ func _update_player(delta: float) -> void:
 		var throttle := -iy
 		var steer := ix
 		if ai_getaway_driving:
-			var target_pt := _nav_target if _nav_label != "" else (player_pos_m + Vector2(60, 0))
+			var vpos: Vector2 = v["pos"]
+			var target_pt := _nav_target if _nav_label != "" else (vpos + Vector2.from_angle(float(v["angle"])) * 60.0)
 			if _gps_points.size() >= 2:
 				target_pt = Vector2(_gps_points[1].x, _gps_points[1].z)
-			var ang_diff := wrapf((target_pt - (v["pos"] as Vector2)).angle() - float(v["angle"]), -PI, PI)
-			steer = clampf(ang_diff * 2.2, -1.0, 1.0)
-			throttle = 0.78
+			elif GameState.wanted_stars > 0 and not cops.is_empty():
+				var near_c: Vector2 = cops[0]["pos"]
+				target_pt = vpos + (vpos - near_c).normalized() * 75.0
+			var desired_dir := (target_pt - vpos).normalized()
+			var fwd_probe := vpos + Vector2.from_angle(float(v["angle"])) * 11.0
+			var blocked := world.resolve_circle_building_collision(fwd_probe, 3.0).distance_to(fwd_probe) > 0.2 or MiniLeonidaLayout.is_drivable_surface(Vector3(fwd_probe.x, 0, fwd_probe.y)) == "water"
+			if blocked:
+				var left_probe := vpos + Vector2.from_angle(float(v["angle"]) - 0.85) * 11.0
+				var left_ok := world.resolve_circle_building_collision(left_probe, 3.0).distance_to(left_probe) < 0.2 and MiniLeonidaLayout.is_drivable_surface(Vector3(left_probe.x, 0, left_probe.y)) != "water"
+				desired_dir = Vector2.from_angle(float(v["angle"]) + (-1.1 if left_ok else 1.1))
+			var ang_diff := wrapf(desired_dir.angle() - float(v["angle"]), -PI, PI)
+			steer = clampf(ang_diff * 2.4, -1.0, 1.0)
+			throttle = 0.75
 			hb = false
 		var dom: String = v["domain"]
 		if dom == "air":
@@ -892,7 +1019,20 @@ func _update_vehicles_and_traffic(delta: float) -> void:
 		if float(v["hp"]) < float(v["max_hp"]) * 0.45 and randf() < 0.25:
 			fx.add_smoke((v["pos"] as Vector2) * PPM, Color(0.16, 0.14, 0.16, 0.7))
 		if v["ai"] and v != player_vehicle:
-			var np: Vector2 = (v["pos"] as Vector2) + Vector2.from_angle(float(v["angle"])) * (9.5 * delta)
+			v["turn_cd"] = maxf(0.0, float(v.get("turn_cd", 0.0)) - delta)
+			var pos_v: Vector2 = v["pos"]
+			# Smooth intersection turning along chunk cross-roads
+			if float(v["turn_cd"]) <= 0.0 and absf(fmod(pos_v.x, 256.0) - 128.0) < 4.5 and absf(fmod(pos_v.y, 256.0) - 128.0) < 4.5:
+				v["turn_cd"] = 4.0
+				if randf() < 0.45:
+					var turn_ang: float = float(v["angle"]) + (PI * 0.5 if randf() < 0.5 else -PI * 0.5)
+					var tp: Vector2 = pos_v + Vector2.from_angle(turn_ang) * 16.0
+					if MiniLeonidaLayout.is_drivable_surface(Vector3(tp.x, 0, tp.y)) != "water":
+						v["angle"] = turn_ang
+			var vel_ai := Vector2.from_angle(float(v["angle"])) * 9.5
+			v["vel"] = vel_ai
+			v["speed"] = 9.5
+			var np: Vector2 = pos_v + vel_ai * delta
 			var ns := MiniLeonidaLayout.is_drivable_surface(Vector3(np.x, 0, np.y))
 			if ns == "water" or world.resolve_circle_building_collision(np, 2.5).distance_to(np) > 0.2:
 				v["angle"] = float(v["angle"]) + PI * 0.5
@@ -915,21 +1055,28 @@ func _resolve_vehicle_collisions() -> void:
 				continue
 			var diff: Vector2 = (b["pos"] as Vector2) - (a["pos"] as Vector2)
 			var dist := diff.length()
-			if dist > 0.01 and dist < 3.6:
+			if dist > 0.01 and dist < 3.8:
 				var normal := diff / dist
-				var overlap := (3.6 - dist) * 0.5
+				var overlap := (3.8 - dist) * 0.5
 				a["pos"] = (a["pos"] as Vector2) - normal * overlap
 				b["pos"] = (b["pos"] as Vector2) + normal * overlap
-				var impact := absf(float(a["speed"]) - float(b["speed"]))
-				if impact > 6.0:
+				var va_v: Vector2 = a["vel"] if (a["vel"] as Vector2).length() > 0.1 else Vector2.from_angle(float(a["angle"])) * float(a["speed"])
+				var vb_v: Vector2 = b["vel"] if (b["vel"] as Vector2).length() > 0.1 else Vector2.from_angle(float(b["angle"])) * float(b["speed"])
+				var rel := va_v - vb_v
+				var impact := rel.length()
+				if impact > 5.0:
+					# Elastic bounce impulse along collision normal
+					var j_imp := maxf(impact * 0.55, 3.5)
+					a["vel"] = va_v - normal * j_imp
+					b["vel"] = vb_v + normal * j_imp
+					a["speed"] = float((a["vel"] as Vector2).dot(Vector2.from_angle(float(a["angle"]))))
+					b["speed"] = float((b["vel"] as Vector2).dot(Vector2.from_angle(float(b["angle"]))))
 					a["hp"] = float(a["hp"]) - impact * 0.65
 					b["hp"] = float(b["hp"]) - impact * 0.65
-					a["speed"] = float(a["speed"]) * 0.55
-					b["speed"] = float(b["speed"]) * 0.55
 					if _crash_cd <= 0.0:
 						_crash_cd = 0.22
 						RadioAudio.play_sfx("sfx_crash", -8.0)
-						_shake = minf(6.0, _shake + 2.0)
+						_shake = minf(6.0, _shake + 2.2)
 						fx.add_smoke(((a["pos"] as Vector2) + (b["pos"] as Vector2)) * 0.5 * PPM, Color(1.0, 0.85, 0.35, 0.9))
 					if float(a["hp"]) <= 0.0 and not a["exploded"]:
 						_explode_vehicle(a)
@@ -968,24 +1115,58 @@ func _update_cops_and_boss(delta: float) -> void:
 		var ang := randf() * TAU
 		var cp := player_pos_m + Vector2.from_angle(ang) * 58.0
 		var p_dom: String = str(player_vehicle["domain"]) if player_vehicle != null else "land"
-		var kind := "veh_speedboat" if (GameState.wanted_stars >= 3 and p_dom == "water") else ("veh_swat_van" if GameState.wanted_stars >= 4 else ("veh_suv" if GameState.wanted_stars >= 3 else "veh_police"))
-		cops.append({"pos": cp, "angle": 0.0, "model": kind, "hp": 110.0, "fire_cd": 1.4})
+		var p_surf := MiniLeonidaLayout.is_drivable_surface(Vector3(player_pos_m.x, 0, player_pos_m.y))
+		var is_boat := GameState.wanted_stars >= 3 and (p_dom == "water" or p_surf in ["water", "swamp"])
+		var kind := "veh_speedboat" if is_boat else ("veh_swat_van" if GameState.wanted_stars >= 4 else ("veh_suv" if GameState.wanted_stars >= 3 else "veh_police"))
+		cops.append({"pos": cp, "angle": 0.0, "model": kind, "hp": 110.0, "fire_cd": 1.4, "tint": Color(0.22, 0.42, 0.92) if is_boat else Color.WHITE})
 	cops = cops.filter(func(c): return float(c["hp"]) > 0.0)
 	for c in cops:
 		var d: Vector2 = player_pos_m - (c["pos"] as Vector2)
 		if d.length() > 4.0:
 			c["angle"] = d.angle()
 			c["pos"] = world.resolve_circle_building_collision((c["pos"] as Vector2) + d.normalized() * 14.5 * delta, 2.0)
+			if c["model"] == "veh_speedboat" and randf() < 0.25:
+				fx.add_wake(((c["pos"] as Vector2) - Vector2.from_angle(float(c["angle"])) * 2.4) * PPM, float(c["angle"]))
 		c["fire_cd"] = float(c["fire_cd"]) - delta
 		if float(c["fire_cd"]) <= 0.0 and d.length() < 30.0 and GameState.wanted_stars >= 2:
 			c["fire_cd"] = 1.6
 			fx.add_tracer((c["pos"] as Vector2) * PPM, player_pos_m * PPM, Color(1.0, 0.4, 0.4))
 			_take_player_damage(4.0 + GameState.wanted_stars)
-		# Rival gang skirmish tracers!
+		# Rival gang skirmish tracers vs VCPD!
 		for gp in FactionManager.patrols:
 			var gpos := Vector2(gp["pos"].x, gp["pos"].z)
-			if (c["pos"] as Vector2).distance_to(gpos) < 32.0 and randf() < 0.02:
+			if (c["pos"] as Vector2).distance_to(gpos) < 34.0 and randf() < 0.04:
+				gp["hostile"] = true
 				fx.add_tracer((c["pos"] as Vector2) * PPM, gpos * PPM, Color(1.0, 0.65, 0.20))
+				fx.add_tracer(gpos * PPM, (c["pos"] as Vector2) * PPM, Color(1.0, 0.35, 0.22))
+
+	# Hostile rival gangs return fire on player
+	for gp in FactionManager.patrols:
+		if bool(gp.get("hostile", false)):
+			var gpos := Vector2(gp["pos"].x, gp["pos"].z)
+			if gpos.distance_to(player_pos_m) < 28.0 and randf() < 0.018:
+				fx.add_tracer(gpos * PPM, player_pos_m * PPM, Color(1.0, 0.58, 0.18))
+				_take_player_damage(3.0)
+
+	# 4★-5★ Police Helicopter red telegraph -> live burst shot
+	if _heli_telegraph_t > 0.0:
+		_heli_telegraph_t = maxf(0.0, _heli_telegraph_t - delta)
+		if _heli_telegraph_t == 0.0 and DispatchManager.heli_active:
+			var hp2 := Vector2(DispatchManager.active_heli_pos.x, DispatchManager.active_heli_pos.z)
+			fx.add_tracer(hp2 * PPM, _heli_telegraph_pos * PPM, Color(1.0, 0.24, 0.24))
+			RadioAudio.play_sfx("sfx_smg", -8.0, 0.85)
+			if player_pos_m.distance_to(_heli_telegraph_pos) < 7.0:
+				_take_player_damage(9.0)
+
+	# Mission guard defends clerk once loot/alarm starts
+	if not mission_guard.is_empty() and float(mission_guard["hp"]) > 0.0:
+		if heist.state == HeistController.State.GRAB_CASH or GameState.wanted_stars > 0:
+			mission_guard["fire_cd"] = float(mission_guard["fire_cd"]) - delta
+			var gd: Vector2 = player_pos_m - (mission_guard["pos"] as Vector2)
+			if float(mission_guard["fire_cd"]) <= 0.0 and gd.length() < 26.0:
+				mission_guard["fire_cd"] = 1.4
+				fx.add_tracer((mission_guard["pos"] as Vector2) * PPM, player_pos_m * PPM, Color(1.0, 0.78, 0.25))
+				_take_player_damage(4.0)
 
 	for fc in fake_cops:
 		fc["fire_cd"] = float(fc["fire_cd"]) - delta
@@ -1020,7 +1201,8 @@ func _check_pickups() -> void:
 			story.check_sma_case(i)
 			if GameState.sm_a_done:
 				dialog.play_lines([
-					{"speaker": "JANE VESPER [LOG]", "portrait": "jane_vesper", "text": "Three cases, zero labels. Vesper Trench outfit unlocked in Garage [G].", "color": Color(0.92, 0.82, 0.58)},
+					{"speaker": "JANE VESPER [LOG]", "portrait": "jane_vesper", "text": "Three unlabelled suitcases, zero fingerprints—just the cipher 4625 stitched inside.", "color": Color(0.92, 0.82, 0.58)},
+					{"speaker": "LUCIA", "portrait": "lucia", "text": "Plus $5,000 and Vesper's vintage trench coat. Check Garage [G], Jason.", "color": Color(1.0, 0.34, 0.72)},
 				])
 
 func _get_active_nav_info() -> Dictionary:
@@ -1101,9 +1283,9 @@ func get_pager_text() -> String:
 	if story.active_stage == "m3_ruse":
 		return "[F] RED FLARE (0*) OR SHOOT" + dist_tag
 	if story.active_stage == "m4_tunnel":
-		return "HOLD TUNNEL %.0FS [E] EXIT" % story.stage_timer + dist_tag
+		return "HOLD TUNNEL %.0fS [E] EXIT" % story.stage_timer + dist_tag
 	if story.active_stage == "m5_dump":
-		return "DUMP EVIDENCE %DS" % int(story.stage_timer) + dist_tag
+		return "DUMP EVIDENCE %dS" % int(story.stage_timer) + dist_tag
 	var nm := story.get_next_mission_id()
 	if nm != "":
 		return "%s: %s%s" % [nm, StoryData.get_mission(nm)["title"], dist_tag]
@@ -1177,11 +1359,12 @@ class _WorldCanvas extends Node2D:
 
 		m.fx.draw_ground_decals(self)
 
-		# Mission Clerk + diegetic intimidation bar + Cash bag sprite
+		# Mission Clerk + Guard + diegetic intimidation bar + Cash bag sprite
 		if not m.mission_clerk.is_empty():
 			var cp: Vector2 = (m.mission_clerk["pos"] as Vector2) * PPM
 			var ctex: Texture2D = m._sprites.get("char_civ")
 			if ctex != null:
+				draw_circle(cp + Vector2(3, 3), 6.0, Color(0, 0, 0, 0.28))
 				draw_texture_rect_region(ctex, Rect2(cp - Vector2(8, 8), Vector2(16, 16)), Rect2(0, 0, 16, 16), Color(0.28, 0.96, 0.72))
 			if m.heist.state == HeistController.State.INTIMIDATE_CLERK:
 				var frac: float = clampf(m.heist.intimidation / 100.0, 0.0, 1.0)
@@ -1189,14 +1372,24 @@ class _WorldCanvas extends Node2D:
 				draw_rect(Rect2(cp + Vector2(-15, -19), Vector2(30 * frac, 3)), Color(1.0, 0.88, 0.25), true)
 			elif m.heist.state == HeistController.State.GRAB_CASH and m._sprites.has("prop_cash_bag"):
 				draw_texture(m._sprites["prop_cash_bag"], cp + Vector2(10, -8))
+		if not m.mission_guard.is_empty() and float(m.mission_guard["hp"]) > 0.0:
+			var gp_pos: Vector2 = (m.mission_guard["pos"] as Vector2) * PPM
+			var gtex: Texture2D = m._sprites.get("char_cop")
+			if gtex != null:
+				draw_circle(gp_pos + Vector2(3, 3), 6.0, Color(0, 0, 0, 0.28))
+				draw_texture_rect_region(gtex, Rect2(gp_pos - Vector2(8, 8), Vector2(16, 16)), Rect2(0, 0, 16, 16), Color(0.95, 0.82, 0.35))
 
-		# Rival gang patrols (Los Solis / Bayou Runners)
+		# Rival gang patrols (Los Solis red/gold & Bayou Runners olive/orange)
 		var civ_tex: Texture2D = m._sprites.get("char_civ")
 		for gp in FactionManager.patrols:
 			var gpos: Vector2 = Vector2(gp["pos"].x, gp["pos"].z) * PPM
 			if absf(gpos.x - cam_px.x) < 420 and absf(gpos.y - cam_px.y) < 300 and civ_tex != null:
-				var gcol := Color(0.95, 0.24, 0.24) if gp["faction"] == "los_solis" else Color(0.55, 0.78, 0.28)
+				var is_solis: bool = gp["faction"] == "los_solis"
+				var gcol := Color(0.95, 0.24, 0.24) if is_solis else Color(0.55, 0.78, 0.28)
+				var acc := Color(0.98, 0.78, 0.18) if is_solis else Color(0.95, 0.56, 0.16)
+				draw_circle(gpos + Vector2(3, 3), 6.0, Color(0, 0, 0, 0.28))
 				draw_texture_rect_region(civ_tex, Rect2(gpos - Vector2(8, 8), Vector2(16, 16)), Rect2(0, 0, 16, 16), gcol)
+				draw_rect(Rect2(gpos + Vector2(-4, -10), Vector2(8, 2)), acc, true)
 
 		# Night headlights
 		if neon_f > 0.35:
@@ -1244,7 +1437,7 @@ class _WorldCanvas extends Node2D:
 			if ctex != null:
 				draw_circle(cp, 26.0, Color(1.0, 0.14, 0.22, 0.18) if flash_b else Color(0.18, 0.45, 1.0, 0.18))
 				draw_set_transform(cp, float(c["angle"]), Vector2.ONE)
-				draw_texture(ctex, -ctex.get_size() * 0.5)
+				draw_texture(ctex, -ctex.get_size() * 0.5, c.get("tint", Color.WHITE))
 				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 		# M6 Fake Cops
@@ -1279,14 +1472,27 @@ class _WorldCanvas extends Node2D:
 				draw_texture_rect_region(ptex, Rect2(-8, -8, 16, 16), Rect2(frame_x, 0, 16, 16), outfit.get(GameState.active_protagonist, Color.WHITE))
 			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
-		# 4★-5★ Police Helicopter spotlight sweep
+		# 4★-5★ Police Helicopter spotlight sweep + red firing telegraph
 		if DispatchManager.heli_active:
 			var hp := Vector2(DispatchManager.active_heli_pos.x, DispatchManager.active_heli_pos.z) * PPM
 			draw_circle(hp, 54.0, Color(0.95, 0.98, 1.0, 0.22))
 			draw_arc(hp, 54.0, 0, TAU, 24, Color(1.0, 1.0, 1.0, 0.65), 2.0)
+			if m._heli_telegraph_t > 0.0:
+				var tp_h: Vector2 = m._heli_telegraph_pos * PPM
+				var r_tel := lerpf(12.0, 34.0, m._heli_telegraph_t / 0.90)
+				draw_circle(tp_h, r_tel, Color(1.0, 0.12, 0.18, 0.26))
+				draw_arc(tp_h, r_tel, 0, TAU, 20, Color(1.0, 0.18, 0.22, 0.95), 2.5)
+				draw_line(tp_h + Vector2(-10, 0), tp_h + Vector2(10, 0), Color(1.0, 0.2, 0.2), 1.5)
+				draw_line(tp_h + Vector2(0, -10), tp_h + Vector2(0, 10), Color(1.0, 0.2, 0.2), 1.5)
 			if m._sprites.has("veh_heli"):
 				var htex: Texture2D = m._sprites["veh_heli"]
-				draw_texture(htex, hp + Vector2(18, -28) - htex.get_size() * 0.5, Color(0.22, 0.28, 0.42))
+				var hpos := hp + Vector2(18, -28)
+				draw_texture(htex, hpos - htex.get_size() * 0.5, Color(0.22, 0.28, 0.42))
+				if m._sprites.has("veh_heli_rotor"):
+					draw_set_transform(hpos, Time.get_ticks_msec() * 0.032, Vector2.ONE)
+					var rtex: Texture2D = m._sprites["veh_heli_rotor"]
+					draw_texture(rtex, -rtex.get_size() * 0.5)
+					draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 		m.world.draw_buildings_and_props(self, cam_px, neon_f)
 
