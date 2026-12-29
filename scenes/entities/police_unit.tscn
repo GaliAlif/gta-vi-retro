@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://police_unit_scene"]
+
+[ext_resource type="Script" path="res://scripts/entities/police_unit.gd" id="1"]
+
+[node name="PoliceUnit" type="CharacterBody3D"]
+script = ExtResource("1")

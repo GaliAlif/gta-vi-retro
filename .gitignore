@@ -1,0 +1,17 @@
+# Godot 4 cache & generated import metadata
+.godot/
+*.import
+*.translation
+export_presets.cfg
+
+# Non-game workspace files (docs, agent config, tests, asset generators)
+docs/
+tests/
+tools/
+GEMINI.md
+
+# OS / temp files
+.DS_Store
+Thumbs.db
+*.tmp
+*.log
